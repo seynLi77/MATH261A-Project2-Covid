@@ -1,0 +1,382 @@
+---
+title: "Vaccine Intention Regression Project"
+subtitle: "Perceived Vaccine Effectiveness, Institutional Trust, and COVID-19 Vaccine Intention"
+author: "Elaine Li"
+thanks: "Project repository available at: [https://github.com/seynLi77/MATH261A-Project2-Covid](https://github.com/seynLi77/MATH261A-Project2-Covid)."
+date: today
+date-format: long
+abstract: "COVID-19 vaccination was an important public health issue during the early vaccine rollout. This study examines whether demographic, socioeconomic, health-related, and political characteristics were associated with people’s intention to receive a COVID-19 vaccine. We analyze Wave 13 of the Longitudinal COVID-19 Survey and restrict the analysis to respondents who had not yet received a vaccine. Two multiple linear regression models are compared. The results show that the model including vaccine beliefs and institutional trust explains substantially more variation in vaccine intention. Perceived vaccine effectiveness and trust in the CDC have positive associations with vaccine intention, while perceived risk of side effects has a negative association. Because this is an observational analysis, these results describe associations rather than causal relationships."
+format: pdf
+#bibliography: references.bib
+number-sections: true
+---
+
+```{r setup}
+#| include: false
+#| warning: false
+#| message: false
+# load libraries
+library(tidyverse)
+library(broom)
+library(car)
+library(lmtest)
+library(knitr)
+
+#Read data from CSV
+covid <- read_csv(
+  "US_Cov_Wv13_Surv_Data_Unwtd.csv",
+  show_col_types = FALSE
+)
+```
+
+
+# Introduction
+
+COVID-19 vaccination was widely discussed during the early vaccine rollout. People differed in whether they planned to receive the vaccine when it became available. These differences may be related to respondents’ demographic and socioeconomic characteristics, their health status, their political views, and their beliefs about the vaccine. In particular, perceived vaccine effectiveness, concerns about side effects, and trust in public health institutions may be associated with vaccine intention.
+
+Our research question is: Among U.S. adults who had not yet received a COVID-19 vaccine, which demographic, socioeconomic, health-related, and political characteristics were associated with their intention to receive the vaccine?
+
+We use multiple linear regression to examine this question. The first model includes background characteristics. The second model adds perceived vaccine effectiveness, perceived side-effect risk, and trust in the CDC and FDA. This allows us to compare whether vaccine beliefs and institutional trust explain additional variation after accounting for background characteristics
+
+The results show a statistically significant positive association between perceived vaccine effectiveness and vaccine intention. Perceived side-effect risk has a statistically significant negative association with vaccine intention. Trust in the CDC is also positively associated with intention, while trust in the FDA is not statistically significant after adjustment. @sec-data ntroduces the data source, the observational unit, the variables, the missing-value procedure, and the distribution of vaccine intention. @sec-methods describes the regression model, hypotheses, and assumptions. @sec-results presents the fitted model and diagnostic checks, and @sec-discussion interprets the findings and limitations.
+
+# Data {#sec-data}
+
+The data come from Wave 13 of the Longitudinal COVID-19 Survey, collected on February 9, 2021.[1] The observational unit is one U.S. adult survey respondent. The original dataset contains 1,000 respondents. We restrict the analysis to the 757 respondents who reported that they had not already received a COVID-19 vaccine. After removing observations with missing values in the variables used in the regression models, the final analytic dataset contains 728 respondents.
+
+The response variable is `vacc_plan_you`, which asks whether the respondent plans to get the COVID-19 vaccine when it is available. The responses range from 1, definitely no, to 5, definitely yes. The background predictors are age, gender, race, Hispanic identity, household-income category, employment status, self-reported health, political party, and political ideology. The second model also includes perceived vaccine effectiveness (`vac_eff`), perceived vaccine side-effect risk (`vac_harm`), and trust in the CDC and FDA (`trust_cdc` and `trust_fda`). The categorical variables are treated as factors in R. The five-point variables are treated as approximately quantitative scores.
+
+```{r prepare-data}
+#| echo: false
+#| warning: false
+#| message: false
+
+#Data cleaning before regression
+
+analysis_data <- covid %>%
+  filter(vacc_cov_did == 0)
+
+analysis_data <- analysis_data %>%
+  mutate(
+    gend = factor(gend),
+    hisp = factor(hisp),
+    race = factor(race),
+    employment = factor(employment),
+    party = factor(party),
+    ideol = factor(ideol)
+  )
+
+analysis_data <- analysis_data %>%
+  mutate(inc = factor(inc))
+
+analysis_complete <- analysis_data %>%
+  drop_na(
+    vacc_plan_you, age, gend, race, hisp, inc, employment,
+    hlth_status, party, ideol, vac_eff, vac_harm,
+    trust_cdc, trust_fda
+  )
+```
+
+```{r summary-stats}
+#| label: tbl-summary
+#| echo: false
+#| warning: false
+#| message: false
+#| tbl-cap: "Distribution of the vaccine-intention score in the final analytic dataset."
+
+analysis_complete %>%
+  count(vacc_plan_you) %>%
+  mutate(percent = 100 * n / sum(n)) %>%
+  kable(
+    digits = 1,
+    col.names = c("Vaccine intention score", "Number of respondents", "Percent")
+  )
+```
+```{r hist}
+#| label: fig-histogram
+#| echo: false
+#| warning: false
+#| message: false
+#| fig-cap: "Distribution of respondents’ intention to receive the COVID-19 vaccine in the final analytic dataset."
+
+ggplot(analysis_complete, aes(x = factor(vacc_plan_you))) +
+  geom_bar(fill = "steelblue") +
+  labs(
+    x = "Intention to receive the COVID-19 vaccine",
+    y = "Number of respondents"
+  ) +
+  theme_minimal()
+```
+
+@tbl-summary and @fig-histogram summarize the distribution of the vaccine-intention score in the final analytic dataset. The dataset contains 728 respondents after restricting the data to respondents who had not received a COVID-19 vaccine and removing observations with missing values in the variables used in the regression models. The response variable ranges from 1, representing definitely no, to 5, representing definitely yes. The most common response is definitely yes, with 268 respondents, or approximately 36.8% of the sample. In comparison, 136 respondents, or 18.7%, selected definitely no. The bar chart shows that the responses cover all five categories, although the distribution is concentrated more toward the higher levels of vaccine intention. This variation in the response variable allows us to examine whether vaccine intention is associated with respondents’ demographic characteristics, political views, vaccine beliefs, and trust in public health institutions.
+
+# Methods {#sec-methods}
+
+Both models in this project are based on multiple linear regression:
+
+$$
+Y_i = \beta_0 + \beta_1 X_{1i} + \cdots + \beta_p X_{pi} + \varepsilon_i,
+$$
+Here, $Y_i$ is the vaccine-intention score for respondent $i$, $X_{1i},\ldots,X_{pi}$ are the predictor variables, $\beta_0$ is the intercept, $\beta_j$ is the coefficient for predictor $j$, and $\varepsilon_i$ is the error term. 
+
+We first fit a model that includes respondents’ demographic, socioeconomic, health-related, and political characteristics. This model is:
+
+$$
+\begin{aligned}
+Y_i ={}& \beta_0 + \beta_1\text{age}_i + \beta_2\text{gend}_i + \beta_3\text{race}_i + \beta_4\text{hisp}_i \\
+&+ \beta_5\text{inc}_i + \beta_6\text{employment}_i + \beta_7\text{hlth\_status}_i \\
+&+ \beta_8\text{party}_i + \beta_9\text{ideol}_i + \varepsilon_i.
+\end{aligned}
+$$
+
+The second model extends the first model by adding perceived vaccine effectiveness, perceived side-effect risk, and trust in the CDC and FDA. This model is:
+
+$$
+\begin{aligned}
+Y_i ={}& \beta_0 + \beta_1\text{age}_i + \beta_2\text{gend}_i + \beta_3\text{race}_i + \beta_4\text{hisp}_i \\
+&+ \beta_5\text{inc}_i + \beta_6\text{employment}_i + \beta_7\text{hlth\_status}_i \\
+&+ \beta_8\text{party}_i + \beta_9\text{ideol}_i + \beta_{10}\text{vac\_eff}_i \\
+&+ \beta_{11}\text{vac\_harm}_i + \beta_{12}\text{trust\_cdc}_i \\
+&+ \beta_{13}\text{trust\_fda}_i + \varepsilon_i.
+\end{aligned}
+$$
+
+The coefficient for a numeric predictor represents the expected change in the vaccine-intention score associated with a one-unit increase in that predictor, holding the other variables constant. For categorical predictors, the coefficient compares one category with the reference category.
+
+The models are compared using adjusted $R^2$, RMSE, AIC, and a nested-model F test. The hypotheses for the added variables are that all four coefficients for perceived effectiveness, perceived side-effect risk, trust in the CDC, and trust in the FDA are equal to zero versus the alternative that at least one is not zero. We also examine residual plots, a normal Q-Q plot, leverage and Cook's distance, the Breusch-Pagan test, and variance inflation factors. The usual linear regression assumptions are approximations because the response variable is a bounded five-point score and the data are collected from a survey.
+
+```{r models}
+#| include: false
+#| warning: false
+#| message: false
+model1 <- lm(
+  vacc_plan_you ~ age + gend + race + hisp + inc + employment +
+    hlth_status + party + ideol,
+  data = analysis_complete
+)
+
+model2 <- lm(
+  vacc_plan_you ~ age + gend + race + hisp + inc + employment +
+    hlth_status + party + ideol + vac_eff + vac_harm +
+    trust_cdc + trust_fda,
+  data = analysis_complete
+)
+```
+
+All statistical analyses were performed using R.[2] The analysis uses the `tidyverse`, `broom`, `lmtest`, and `car` packages. The code chunks in this Quarto file contain the data cleaning, model fitting, diagnostic checks, and figure-generation workflow.
+
+\newpage
+
+# Results {#sec-results}
+
+## Model comparison
+
+```{r models}
+#| label: tbl-model-comparison
+#| tbl-cap: "Comparison of fit statistics for the two candidate regression models."
+#| echo: false
+#| warning: false
+#| message: false
+
+model_comparison <- tibble(
+  model = c("Model 1", "Model 2"),
+  adjusted_R2 = c(
+    summary(model1)$adj.r.squared,
+    summary(model2)$adj.r.squared
+  ),
+  RMSE = c(sigma(model1), sigma(model2)),
+  AIC = c(AIC(model1), AIC(model2))
+)
+
+knitr::kable(
+  model_comparison,
+  digits = 3,
+  col.names = c(
+    "Model",
+    "Adjusted R-squared",
+    "RMSE",
+    "AIC"
+  )
+)
+```
+@tbl-model-comparison compares the fit of the two candidate models. Model 1 includes only the respondents’ demographic, socioeconomic, health-related, and political characteristics. Model 2 additionally includes perceived vaccine effectiveness, perceived side-effect risk, and trust in the CDC and FDA. Model 2 has a higher adjusted $R^2$, a smaller RMSE, and a smaller AIC than Model 1. These results suggest that Model 2 explains more variation in vaccine intention and has better overall model fit.
+
+```{r anova}
+#| label: tbl-anova
+#| tbl-cap: "Nested-model F test comparing Model 1 and Model 2."
+#| echo: false
+#| warning: false
+#| message: false
+
+anova_table <- broom::tidy(anova(model1, model2)) %>%
+  dplyr::mutate(
+    term = c("Model 1", "Model 2"),
+    p.value = dplyr::case_when(
+      is.na(p.value) ~ "--",
+      p.value < 0.001 ~ "$<0.001$",
+      TRUE ~ sprintf("$%.3f$", p.value)
+    )
+  ) %>%
+  dplyr::rename(
+    Model = term,
+    `p-value` = p.value
+  )
+
+knitr::kable(
+  anova_table,
+  digits = 3,
+  escape = FALSE
+)
+```
+@tbl-anova evaluates whether the four additional variables in Model 2 improve the model after accounting for the background characteristics. The test gives $F(4, 693)=125.94$ with a p-value less than 0.001. Therefore, Model 2 provides a better fit and is used as the final model.
+
+## Associations in the Final Model
+
+After selecting Model 2 as the final model, we use this model to examine whether respondents’ background characteristics are associated with vaccine intention. The variables considered in this analysis are age, gender, race, Hispanic identity, household income, employment status, health status, political party, and political ideology. For age and health status, the coefficient represents the expected change in the vaccine-intention score associated with a one-unit increase in the predictor, holding the other variables constant. For categorical predictors, the coefficients compare each category with a reference category. Because the data are observational, these coefficients describe associations rather than causal effects.
+
+\newpage
+
+```{r coefficient-results}
+#| label: tbl-coefficient-results
+#| tbl-cap: "Regression coefficient estimates for selected predictors in Model 2."
+#| echo: false
+#| warning: false
+#| message: false
+
+coefficient_table <- broom::tidy(
+  model2,
+  conf.int = TRUE
+) %>%
+  dplyr::filter(
+    term %in% c("vac_eff", "vac_harm", "trust_cdc", "trust_fda")
+  ) %>%
+  dplyr::mutate(
+    term = dplyr::case_when(
+      term == "vac_eff" ~ "Perceived vaccine effectiveness",
+      term == "vac_harm" ~ "Perceived side-effect risk",
+      term == "trust_cdc" ~ "Trust in CDC",
+      term == "trust_fda" ~ "Trust in FDA"
+    ),
+    p.value = ifelse(
+      p.value < 0.001,
+      "$<0.001$",
+      sprintf("$%.3f$", p.value)
+    )
+  ) %>%
+  dplyr::select(
+    term,
+    estimate,
+    std.error,
+    statistic,
+    p.value
+  )
+
+knitr::kable(
+  coefficient_table,
+  digits = 3,
+  col.names = c(
+    "Predictor",
+    "Estimate",
+    "Standard Error",
+    "t statistic",
+    "p-value"
+  ),
+  escape = FALSE
+)
+```
+
+@tbl-coefficient-results presents the regression coefficient estimates for the vaccine-belief and institutional-trust variables in Model 2. Perceived vaccine effectiveness has a positive estimated coefficient, indicating that respondents who viewed the vaccine as more effective tended to report higher vaccine intention, holding the other variables constant. Perceived side-effect risk has a negative estimated coefficient, indicating that respondents who perceived greater risk of side effects tended to report lower vaccine intention. Trust in the CDC also has a positive association with vaccine intention. In contrast, the coefficient for trust in the FDA is small and is not statistically significant after adjusting for the other variables.
+
+
+```{r background-tests}
+#| label: tbl-background-tests
+#| tbl-cap: "Partial F tests for the background characteristics in Model 2."
+#| echo: false
+#| warning: false
+#| message: false
+
+background_tests <- drop1(model2, test = "F") %>%
+  as.data.frame() %>%
+  tibble::rownames_to_column("Predictor") %>%
+  dplyr::filter(
+    Predictor %in% c(
+      "age", "gend", "race", "hisp", "inc",
+      "employment", "hlth_status", "party", "ideol"
+    )
+  ) %>%
+  dplyr::transmute(
+    Predictor = Predictor,
+    `Degrees of freedom` = Df,
+    `F statistic` = `F value`,
+    `p-value` = ifelse(
+      `Pr(>F)` < 0.001,
+      "$<0.001$",
+      sprintf("$%.3f$", `Pr(>F)`)
+    )
+  )
+
+knitr::kable(
+  background_tests,
+  digits = 3,
+  escape = FALSE
+)
+```
+@tbl-background-tests presents partial F tests for the background characteristics included in Model 2. These tests evaluate whether each predictor is associated with vaccine intention after controlling for all other variables in the model. Race, household income, employment status, and political party have statistically significant associations with vaccine intention, with p-values of 0.003, less than 0.001, 0.024, and 0.039, respectively. In contrast, age, gender, Hispanic identity, health status, and political ideology do not provide sufficient evidence of an adjusted association with vaccine intention, since their p-values are greater than 0.05. For the categorical predictors, these tests evaluate the predictor as a whole rather than a single category compared with the reference category. Because the data are observational, these results describe associations rather than causal effects.
+
+## Model Diagnostics
+
+```{r diagnostics}
+#| label: fig-diagnostics
+#| fig-cap: "Diagnostic plots for Model 2."
+#| fig-width: 10
+#| fig-height: 8
+#| out-width: "100%"
+#| echo: false
+#| warning: false
+#| message: false
+
+bp_test <- bptest(model2)
+vif_values <- vif(model2)
+
+par(
+  mfrow = c(2, 2),
+  mar = c(4.5, 4.5, 2.5, 1),
+  mgp = c(2.5, 0.8, 0),
+  cex.axis = 0.8,
+  cex.lab = 0.9
+)
+
+plot(model2)
+
+par(mfrow = c(1, 1))
+```
+
+@fig-diagnostics presents the diagnostic plots for Model 2. The residuals-versus-fitted plot shows several bands and a nonrandom pattern. This pattern is partly expected because the response variable is a bounded five-point score, but it also suggests that the linear model assumptions are only approximate. The scale-location plot suggests that the residual variance may not be constant across fitted values.
+
+The Q-Q plot is approximately linear in the middle of the distribution but deviates from the reference line in both tails, suggesting that the residuals are not perfectly normally distributed. 
+
+The residuals-versus-leverage plot shows several observations with relatively high leverage. However, the Cook’s distance plot does not suggest that one observation has a dominant influence on the fitted model. The maximum variance inflation factor is approximately 3.62, so multicollinearity does not appear to be severe. Overall, the diagnostic results suggest that the linear regression model provides a useful summary of the associations, but its inferential results should be interpreted with caution.
+
+# Discussion {#sec-discussion}
+
+The results provide evidence that race, household income, employment status, and political party were associated with vaccine intention after controlling for the other variables in Model 2. In contrast, age, gender, Hispanic identity, health status, and political ideology did not provide sufficient evidence of an adjusted association with vaccine intention. Perceived vaccine effectiveness and trust in the CDC were positively associated with vaccine intention, while perceived side-effect risk was negatively associated with intention. Trust in the FDA was not statistically significant after adjustment.
+
+Model 2 fit substantially better than Model 1, which included only the background characteristics. These results suggest that both respondents’ background characteristics and their beliefs about the vaccine are related to vaccine intention. However, because this is an observational analysis, these associations do not establish that any of these characteristics cause changes in vaccine intention.
+
+There are several limitations to this analysis. First, the data are cross-sectional, so the analysis describes respondents’ beliefs and intentions at one point in time. Second, the variables are self-reported and may contain measurement error. Third, vaccine intention may not be the same as actual vaccination behavior. The survey was also conducted during the early vaccine roll out, so these relationships may not be the same later in the pandemic. In addition, the response variable is an ordinal five-point score, but the primary analysis treats it as approximately quantitative. The diagnostic plots also suggest that some linear regression assumptions are not perfectly satisfied. Therefore, the fitted linear model provides an approximate summary of the associations in the data, and the inferential results should be interpreted with caution. Finally, education was included in the original proposal but was not available in the provided CSV file.
+
+Another limitation is that the regression analysis uses complete-case analysis. The sample was reduced from 757 respondents who had not received a vaccine to 728 respondents with complete information for all variables used in the models. If respondents with missing values differ systematically from respondents with complete data, excluding them could introduce selection bias.
+
+Future analyses could use data from later survey waves to examine whether these associations remained similar over time. The analysis could also include education, which was not available in the provided dataset, as well as additional variables such as whether respondents knew someone who had contracted COVID-19. Future work could also compare vaccine intention across political parties or age groups to examine whether the relationships differ between these groups.
+
+# References
+
+[1] Ripberger, J., Jenkins-Smith, H., Gupta, K., Silva, C., Robinson, S., Ross, J., & Fox, A. (2024). Longitudinal COVID-19 survey. Harvard Dataverse. https://doi.org/10.7910/DVN/MBBGNG. Accessed 2 Dec. 2026. 
+
+
+[2] R Core Team. (2026). R: A Language and Environment for Statistical Computing. R Foundation for Statistical Computing, Vienna, Austria. https://www.R-project.org/
+
+# LLM and external-resource statement
+
+I used ChatGPT to translate some parts of my report into English based on explanations and ideas that I provided in Chinese. The content and ideas were my own. I also used ChatGPT to improve the formatting of my R code and tables. In addition, ChatGPT helped me to review the report and analysis for possible errors and to identify areas that needed additional explanation. I reviewed and edited the suggestions before including them in the report.
+
